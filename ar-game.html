@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>مطاردة الواقع المعزز</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+#v{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#hud{position:fixed;inset:0;pointer-events:none;color:#fff;z-index:5}
+#top{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));left:8px;right:8px;display:flex;gap:10px;align-items:center;font-size:15px;text-shadow:0 1px 3px #000}
+#hpb{flex:1;height:12px;border:1px solid #fff9;border-radius:6px;overflow:hidden;background:#0008}
+#hpf{display:block;height:100%;width:100%;background:linear-gradient(90deg,#b11,#e44)}
+#msg{position:absolute;top:70px;left:0;right:0;text-align:center;font-size:17px;text-shadow:0 1px 4px #000;padding:0 20px}
+#cross{position:absolute;top:50%;left:50%;width:22px;height:22px;margin:-11px;border:2px solid #fffa;border-radius:50%;display:none}
+#cross:after{content:"";position:absolute;inset:8px;background:#f33;border-radius:50%}
+#vig{position:absolute;inset:0;background:radial-gradient(transparent 40%,#d00 120%);opacity:0}
+#hm{position:absolute;top:50%;left:50%;width:34px;height:34px;margin:-17px;border:3px solid #f44;transform:rotate(45deg);opacity:0;transition:opacity .15s}
+#wp{position:absolute;bottom:-14px;left:50%;width:230px;transform:translateX(-50%);display:none;transition:transform .08s}
+#wp.rc{transform:translateX(-50%) translateY(16px)}
+#fl{position:absolute;bottom:118px;left:50%;width:80px;height:80px;margin-left:-40px;background:radial-gradient(#fff,#fd5 35%,transparent 70%);opacity:0}
+button{pointer-events:auto;border:1.5px solid #fff7;background:#000a;color:#fff;border-radius:12px;font-size:16px;padding:12px 16px;font-family:inherit}
+#place{position:absolute;bottom:40px;left:50%;transform:translateX(-50%);display:none;background:#1e7f5c;font-size:19px;padding:14px 26px}
+#fire{position:absolute;bottom:34px;right:22px;width:92px;height:92px;border-radius:50%;background:#d22a;font-size:18px;display:none}
+#side{position:absolute;bottom:34px;left:16px;display:none;flex-direction:column;gap:10px}
+#end{position:absolute;inset:0;background:#000d;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-size:24px;pointer-events:auto}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#111;color:#fff;text-align:center;z-index:9;padding:24px}
+#start button{font-size:22px;background:#1e7f5c;padding:12px 34px}
+</style></head><body>
+<video id="v" playsinline muted autoplay></video>
+<div id="hud">
+<div id="top"><div id="hpb"><i id="hpf"></i></div><span id="wv"></span><span id="sc"></span><span id="am"></span></div>
+<div id="msg"></div><div id="cross"></div><div id="vig"></div><div id="hm"></div>
+<canvas id="wp" width="320" height="200"></canvas><div id="fl"></div>
+<button id="place">تثبيت المكان هنا</button>
+<button id="fire">اطلاق</button>
+<div id="side"><button id="rel">تلقيم</button><button id="sw">تبديل السلاح</button></div>
+<div id="end"><div id="et"></div><button id="again">العب من جديد</button></div>
+</div>
+<div id="start"><h2>مطاردة الواقع المعزز</h2><p>وجّه الكاميرا للأرض، ثبّت مكانك، ثم قاتل الوحوش بالمسدس والبندقية واجمع الذخيرة والعلاج. سيطلب الموقع والكاميرا.</p><button id="go">ابدأ</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let seed=Date.now();function R(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(70,1,.05,100);
+const ren=new THREE.WebGLRenderer({alpha:true,antialias:true});ren.setClearColor(0,0);ren.setPixelRatio(Math.min(devicePixelRatio,2));
+ren.domElement.style.cssText='position:fixed;inset:0;width:100%;height:100%';document.body.insertBefore(ren.domElement,$('hud'));
+function rs(){if(!ren.xr.isPresenting){ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}}addEventListener('resize',rs);rs();
+let phase='start',xr=false,hts=null,gyro=false,off=null,curA=0,hp=100,score=0,wave=1,wi=0,cd=0,rl=false,queue=4,qt=1,pk=6,T=0,flash=0,hold=false,wait=false,gy=0,AC;
+const base=new THREE.Vector3(),P=new THREE.Vector3(),D=new THREE.Vector3(),clock=new THREE.Clock(),ray=new THREE.Raycaster();
+const W=[{n:'مسدس',mag:12,max:12,res:48,pel:1,sp:0,rate:.28,d:1},{n:'بندقية',mag:4,max:4,res:16,pel:6,sp:.06,rate:.9,d:1}];
+const mons=[],picks=[];
+// رسم الوحوش بالكود (ثنائية الابعاد بظلال وتفاصيل)
+function zt(v){const c=document.createElement('canvas');c.width=256;c.height=512;const g=c.getContext('2d');
+const sk=['#8d9c7d','#a09282','#84938c','#6e7a63'][v],sh=['#3b4c5e','#5e3b3b','#3f4d3c','#2a2a33'][v],pn=['#2b303d','#352a20','#262c2c','#1b1b20'][v];
+const E=(x,y,a,b,f)=>{g.fillStyle=f;g.beginPath();g.ellipse(x,y,a,b,0,0,7);g.fill()};
+const Q=(pts,f)=>{g.fillStyle=f;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fill()};
+Q([[95,290],[130,290],[126,495],[86,495]],pn);Q([[126,290],[165,290],[174,495],[132,495]],pn);E(106,500,26,9,'#0d0d0d');E(153,500,28,9,'#0d0d0d');
+Q([[80,140],[176,140],[186,300],[70,300]],sh);Q([[80,150],[56,152],[36,282],[62,288]],sh);Q([[176,150],[200,152],[220,282],[194,288]],sh);
+E(48,292,13,17,sk);E(208,292,13,17,sk);Q([[112,112],[144,112],[148,145],[108,145]],sk);
+const hg=g.createRadialGradient(118,68,6,128,80,48);hg.addColorStop(0,sk);hg.addColorStop(1,'#3b4535');E(128,80,34,42,hg);
+E(128,48,33,15,'#1c1712');E(115,78,9,6,'#0b0b0b');E(141,78,9,6,'#0b0b0b');E(128,108,14,7,'#220909');
+g.fillStyle='#d9d4c0';for(let i=0;i<5;i++)g.fillRect(118+i*5,104,3,5);
+for(let i=0;i<9;i++)E(60+Math.random()*140,150+Math.random()*150,4+Math.random()*10,3+Math.random()*9,'rgba(95,6,6,.7)');
+E(140,58,9,6,'rgba(120,10,10,.8)');g.strokeStyle='rgba(0,0,0,.45)';g.lineWidth=2;
+for(let i=0;i<7;i++){g.beginPath();g.moveTo(75+i*18,292);g.lineTo(80+i*18+Math.random()*10,280-Math.random()*20);g.stroke()}
+g.globalCompositeOperation='source-atop';const sg=g.createLinearGradient(40,0,220,0);sg.addColorStop(0,'rgba(255,255,255,.16)');sg.addColorStop(.6,'rgba(0,0,0,0)');sg.addColorStop(1,'rgba(0,0,0,.5)');g.fillStyle=sg;g.fillRect(0,0,256,512);
+for(let i=0;i<4000;i++){g.fillStyle=Math.random()>.5?'rgba(255,255,255,.06)':'rgba(0,0,0,.12)';g.fillRect(Math.random()*256,Math.random()*512,2,2)}
+g.globalCompositeOperation='source-over';E(115,78,3,3,'#ffd84a');E(141,78,3,3,'#ffd84a');return new THREE.CanvasTexture(c)}
+function pt(med){const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
+const q=g.createLinearGradient(0,30,0,110);q.addColorStop(0,med?'#f4f4f4':'#5d6b3a');q.addColorStop(1,med?'#b9b9b9':'#2e3820');g.fillStyle=q;g.fillRect(14,34,100,76);g.fillStyle='rgba(0,0,0,.35)';g.fillRect(14,100,100,10);
+if(med){g.fillStyle='#c4161c';g.fillRect(54,46,20,52);g.fillRect(38,62,52,20)}else{g.fillStyle='#c9a227';for(let i=0;i<5;i++)g.fillRect(24+i*18,46,10,38)}
+return new THREE.CanvasTexture(c)}
+const TX=[0,1,2,3].map(zt),PX=[pt(0),pt(1)];
+// السلاح (رسم 2D)
+function drawW(){const c=$('wp'),g=c.getContext('2d');g.clearRect(0,0,320,200);
+const H=(x0,x1,a,b)=>{const q=g.createLinearGradient(x0,0,x1,0);q.addColorStop(0,a);q.addColorStop(.35,b);q.addColorStop(1,a);return q};
+if(!wi){g.fillStyle=H(125,195,'#17181b','#6a6e75');g.fillRect(128,26,64,92);g.fillStyle=H(145,175,'#0b0b0c','#3a3c41');g.fillRect(148,6,24,24);
+g.fillStyle='#000';g.fillRect(156,2,8,8);g.fillStyle='#1a1a1a';g.fillRect(150,18,4,8);g.fillRect(166,18,4,8);
+g.fillStyle=H(122,198,'#1c1410','#4a3a30');g.beginPath();g.moveTo(130,118);g.lineTo(192,118);g.lineTo(204,200);g.lineTo(122,200);g.fill();
+g.strokeStyle='rgba(255,255,255,.08)';for(let i=0;i<9;i++){g.beginPath();g.moveTo(126+i*2,130+i*7);g.lineTo(198-i*2,130+i*7);g.stroke()}
+g.fillStyle='rgba(255,255,255,.25)';g.fillRect(136,30,3,84)}
+else{g.fillStyle=H(146,174,'#101113','#70747b');g.fillRect(146,0,28,124);g.fillStyle=H(178,190,'#101113','#50545a');g.fillRect(178,24,12,98);
+g.fillStyle=H(132,188,'#3a2412','#8a5a30');g.fillRect(132,84,56,48);g.fillStyle=H(118,202,'#15161a','#4b4e55');g.fillRect(118,128,84,72);
+g.fillStyle='rgba(255,255,255,.2)';g.fillRect(152,4,3,116);g.fillStyle='#000';g.fillRect(155,0,10,6)}}
+// صوت
+function shot(s){if(!AC)return;const n=AC.sampleRate*.25,b=AC.createBuffer(1,n,AC.sampleRate),d=b.getChannelData(0);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3);
+const o=AC.createBufferSource();o.buffer=b;const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=s?800:1800;o.connect(f);f.connect(AC.destination);o.start()}
+// دم
+const NB=240,bp=new Float32Array(NB*3).fill(-100),bv=new Float32Array(NB*3),bl=new Float32Array(NB);let bi=0;
+const bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(bp,3));
+const bpts=new THREE.Points(bg,new THREE.PointsMaterial({color:0x7a0a0a,size:.06}));bpts.frustumCulled=false;scene.add(bpts);
+function blood(p,n){for(let i=0;i<n;i++){const j=bi++%NB;bp.set([p.x,p.y,p.z],j*3);bv.set([(R()-.5)*2,R()*2,(R()-.5)*2],j*3);bl[j]=.8}}
+function bupd(dt){for(let j=0;j<NB;j++)if(bl[j]>0){bl[j]-=dt;bv[j*3+1]-=6*dt;for(let k=0;k<3;k++)bp[j*3+k]+=bv[j*3+k]*dt;if(bl[j]<=0)bp[j*3+1]=-100}bg.attributes.position.needsUpdate=true}
+// عناصر اللعبة
+const ret=new THREE.Mesh(new THREE.RingGeometry(.15,.2,32).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x44ff88}));ret.visible=false;scene.add(ret);
+function msg(t,keep){$('msg').textContent=t;if(!keep)setTimeout(()=>{if($('msg').textContent==t)$('msg').textContent=''},2200)}
+function hud(){$('hpf').style.width=Math.max(0,hp)+'%';$('am').textContent=W[wi].n+' '+W[wi].mag+'/'+W[wi].res;$('wv').textContent='موجة '+wave;$('sc').textContent='نقاط '+score}
+function spawnM(){const a=R()*6.283,r=4+R()*2,br=R()<.2,v=br?3:Math.floor(R()*3),h=br?2.6:1.85;
+const m=new THREE.Mesh(new THREE.PlaneGeometry(h/2,h),new THREE.MeshBasicMaterial({map:TX[v],transparent:true,alphaTest:.04}));
+m.position.set(base.x+Math.cos(a)*r,gy+h/2,base.z+Math.sin(a)*r);scene.add(m);
+const o={m,h,hp:br?9:3,sp:br?.5:.5+R()*.5,ph:R()*6,alive:true,t0:0,mon:1};m.userData.o=o;mons.push(o)}
+function spawnP(){if(picks.length>=3)return;const a=R()*6.283,r=1.5+R()*2,med=R()<.4,
+m=new THREE.Mesh(new THREE.PlaneGeometry(.4,.4),new THREE.MeshBasicMaterial({map:PX[med?1:0],transparent:true,alphaTest:.04}));
+m.position.set(base.x+Math.cos(a)*r,gy+.3,base.z+Math.sin(a)*r);scene.add(m);const o={m,med,pk:1};m.userData.o=o;picks.push(o)}
+function collect(o){scene.remove(o.m);picks.splice(picks.indexOf(o),1);if(o.med){hp=Math.min(100,hp+35);msg('حزمة علاج +35')}else{W.forEach(w=>w.res+=w.max*2);msg('ذخيرة اضافية')}hud()}
+function reload(){const w=W[wi];if(rl||w.mag>=w.max||w.res<=0)return;rl=true;msg('تلقيم...');setTimeout(()=>{const n=Math.min(w.max-w.mag,w.res);w.mag+=n;w.res-=n;rl=false;hud()},900)}
+function fire(){if(phase!='play'||cd>0||rl)return;const w=W[wi];if(w.mag<=0){reload();return}
+w.mag--;cd=w.rate;shot(wi);$('fl').style.opacity=1;$('wp').classList.add('rc');setTimeout(()=>{$('fl').style.opacity=0;$('wp').classList.remove('rc')},70);
+for(let i=0;i<w.pel;i++){const d=D.clone().add(new THREE.Vector3((R()-.5)*w.sp*2,(R()-.5)*w.sp*2,(R()-.5)*w.sp*2)).normalize();ray.set(P,d);
+const hs=ray.intersectObjects(mons.filter(o=>o.alive).map(o=>o.m).concat(picks.map(o=>o.m)),false);
+for(const h of hs){const o=h.object.userData.o;if(o.pk){collect(o);break}
+if(h.uv.x<.25||h.uv.x>.75)continue;o.hp-=w.d*(h.uv.y>.8?2:1);blood(h.point,10);$('hm').style.opacity=1;setTimeout(()=>$('hm').style.opacity=0,120);
+if(o.hp<=0){o.alive=false;o.t0=T;score+=o.h>2?50:10;blood(h.point,25)}break}}
+hud();if(w.mag<=0)reload()}
+$('fire').addEventListener('pointerdown',()=>{hold=true;fire()});['pointerup','pointercancel','pointerleave'].forEach(n=>$('fire').addEventListener(n,()=>hold=false));
+$('rel').onclick=reload;$('sw').onclick=()=>{wi=1-wi;drawW();hud()};$('again').onclick=()=>location.reload();
+$('place').onclick=()=>{if(!ret.visible)return;base.copy(ret.position);gy=base.y;ret.visible=false;
+const mk=new THREE.Group(),rg=new THREE.Mesh(new THREE.RingGeometry(.9,1,48).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.6})),
+ds=new THREE.Mesh(new THREE.CircleGeometry(.9,48).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x66ff99,transparent:true,opacity:.12}));
+mk.add(rg,ds);mk.position.set(base.x,gy+.01,base.z);scene.add(mk);phase='play';
+['place'].forEach(i=>$(i).style.display='none');$('fire').style.display='block';$('side').style.display='flex';$('cross').style.display='block';$('wp').style.display='block';
+drawW();hud();msg('الموجة 1: الوحوش قادمة!')};
+document.querySelectorAll('#hud button').forEach(b=>b.addEventListener('beforexrselect',e=>e.preventDefault()));
+// الجيروسكوب (للاجهزة بدون WebXR)
+const gq=new THREE.Quaternion(),q1=new THREE.Quaternion(-Math.sqrt(.5),0,0,Math.sqrt(.5)),q2=new THREE.Quaternion(),zz=new THREE.Vector3(0,0,1);
+addEventListener('deviceorientation',e=>{if(e.alpha==null)return;gyro=true;const r=Math.PI/180;curA=e.alpha;if(off===null)off=e.alpha;
+const o=(screen.orientation?screen.orientation.angle:window.orientation||0)*r;
+gq.setFromEuler(new THREE.Euler(e.beta*r,(e.alpha-off)*r,-e.gamma*r,'YXZ'));gq.multiply(q1);gq.multiply(q2.setFromAxisAngle(zz,-o))});
+// الحلقة
+ren.setAnimationLoop((t,fr)=>{const dt=Math.min(clock.getDelta(),.1);T+=dt;cd-=dt;
+if(!xr){if(gyro)cam.quaternion.copy(gq);cam.position.set(0,1.5,0);cam.updateMatrixWorld()}
+const cc=xr?ren.xr.getCamera(cam):cam;cc.getWorldPosition(P);cc.getWorldDirection(D);
+if(phase=='place'){if(xr){if(fr&&hts){const r=fr.getHitTestResults(hts);if(r.length){const p=r[0].getPose(ren.xr.getReferenceSpace()).transform.position;ret.position.set(p.x,p.y,p.z);ret.visible=true}else ret.visible=false}}
+else if(D.y<-.08){const k=-P.y/D.y;ret.visible=k<12;ret.position.set(P.x+D.x*k,0,P.z+D.z*k)}else ret.visible=false;
+$('place').style.display=ret.visible?'block':'none'}
+if(phase=='play'){if(hold)fire();
+qt-=dt;if(queue>0&&qt<=0){spawnM();queue--;qt=1.6}
+if(queue==0&&!wait&&!mons.some(o=>o.alive)){wait=true;setTimeout(()=>{wave++;queue=2+wave*2;wait=false;hud();msg('الموجة '+wave)},2500)}
+pk-=dt;if(pk<=0){pk=9;spawnP()}
+for(const o of mons){const m=o.m;
+if(o.alive){const dx=P.x-m.position.x,dz=P.z-m.position.z,d=Math.hypot(dx,dz);
+if(d>.9){m.position.x+=dx/d*o.sp*dt;m.position.z+=dz/d*o.sp*dt}else{hp-=dt*(o.h>2?18:10);flash=1;hud()}
+m.rotation.y=Math.atan2(dx,dz);m.position.y=gy+o.h/2+Math.abs(Math.sin(T*4+o.ph))*.03;m.scale.x=1+Math.sin(T*4+o.ph)*.04}
+else{const k=(T-o.t0)/.8;m.material.opacity=Math.max(0,1-k);m.position.y=gy+o.h/2-k*o.h*.35;m.scale.y=1-k*.5;if(k>=1){scene.remove(m);o.gone=1}}}
+for(let i=mons.length-1;i>=0;i--)if(mons[i].gone)mons.splice(i,1);
+for(const o of picks.slice()){o.m.rotation.y=Math.atan2(P.x-o.m.position.x,P.z-o.m.position.z);o.m.position.y=gy+.3+Math.sin(T*3)*.05;if(Math.hypot(P.x-o.m.position.x,P.z-o.m.position.z)<1.1)collect(o)}
+if(hp<=0){phase='over';$('et').textContent='انتهت اللعبة. نقاطك: '+score+'، وصلت للموجة '+wave;$('end').style.display='flex'}}
+flash=Math.max(0,flash-dt*2);$('vig').style.opacity=flash;bupd(dt);ren.render(scene,cam)});
+// البدء
+async function startXR(){try{const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay'],domOverlay:{root:$('hud')}});
+ren.xr.enabled=true;ren.xr.setReferenceSpaceType('local');await ren.xr.setSession(s);
+const vs=await s.requestReferenceSpace('viewer');hts=await s.requestHitTestSource({space:vs});s.addEventListener('end',()=>location.reload());xr=true}catch(e){xr=false}}
+$('go').onclick=async()=>{try{AC=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}
+if(navigator.xr)await startXR();
+if(!xr){try{if(typeof DeviceOrientationEvent!='undefined'&&typeof DeviceOrientationEvent.requestPermission=='function')await DeviceOrientationEvent.requestPermission()}catch(e){}
+try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});$('v').srcObject=s;$('v').play()}catch(e){}}
+if(navigator.geolocation)navigator.geolocation.getCurrentPosition(p=>{seed=Math.round(p.coords.latitude*1e4)^Math.round(p.coords.longitude*1e4)},()=>{});
+$('start').remove();phase='place';msg('وجّه الكاميرا للأرض وحرّكها ببطء، ثم اضغط "تثبيت المكان هنا"',1)};
+</script></body></html>
